@@ -18,6 +18,9 @@ ENV APP_VERSION=$GIT_SHA \
     PATH="/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
+# The base image can lag behind Debian security fixes: install the ones that exist.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
 # The base image ships pip and its bundled wheels too: remove them, the app never installs anything at run time.
 RUN python -m pip uninstall -y pip setuptools wheel || true; \
     rm -rf /usr/local/lib/python3.13/ensurepip/_bundled
