@@ -1,0 +1,22 @@
+# Tells Argo CD: keep namespace "lab" in this cluster equal to k8s/ on main.
+# Change repoURL to your own repository before you apply it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: price-api
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/your-github-user/price-api.git
+    targetRevision: main
+    path: k8s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: lab
+  syncPolicy:
+    automated:
+      prune: true      # delete what was removed from Git
+      selfHeal: true   # undo manual changes made with kubectl
+    syncOptions:
+      - CreateNamespace=true

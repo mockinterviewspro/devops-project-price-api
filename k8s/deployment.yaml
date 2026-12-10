@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: price-api
+  labels:
+    app: price-api
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: 120     # a stuck rollout is reported as failed after 2 minutes
+  selector:
+    matchLabels:
+      app: price-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1                  # start one new pod at a time
+      maxUnavailable: 0            # never remove an old pod before a new one is Ready
+  template:
+    metadata:
+      labels:
+        app: price-api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+        - name: price-api
+          image: price-api         # kustomize swaps in ghcr.io/<owner>/<repo>:<commit SHA>
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:          # no traffic until this passes
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:           # restart the container if this keeps failing
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

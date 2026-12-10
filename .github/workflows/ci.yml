@@ -1,0 +1,91 @@
+# CI for price-api: test -> build -> scan -> push -> point Kubernetes at the new image.
+# Nothing here talks to the cluster. Argo CD (running inside the cluster) pulls the change from Git.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    # Only code changes build a new image. The deploy commit (k8s/ only) and a
+    # "git revert" of it do not, so a rollback never rebuilds anything.
+    paths:
+      - "app/**"
+      - "tests/**"
+      - "Dockerfile"
+      - "requirements*.txt"
+      - "pyproject.toml"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+# Releases from main run one at a time, so two quick merges can't race each
+# other when they commit the new image tag. Pull request runs replace older ones.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Actions are pinned to full commit SHAs (a tag can be moved; a SHA cannot).
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Unit tests
+        run: pytest -q
+
+  release:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # commit the new image tag to k8s/kustomization.yaml
+      packages: write   # push the image to GitHub Container Registry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Image name (GHCR needs lowercase)
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Build (tagged with the commit SHA, never "latest")
+        run: docker build --build-arg GIT_SHA="$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" .
+
+      - name: Scan (fail on HIGH or CRITICAL issues that have a fix)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Log in to GHCR (short-lived GITHUB_TOKEN, no stored password)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push
+        run: docker push "$IMAGE:$GITHUB_SHA"
+
+      - name: Point Kubernetes at the new image (GitOps commit)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Start from the latest main, so this commit lands on top of any deploy commit pushed meanwhile.
+          git pull --rebase origin main
+          TAG="$GITHUB_SHA"
+          sed -i "s|newName: .*|newName: $IMAGE|" k8s/kustomization.yaml
+          sed -i "s|newTag: .*|newTag: \"$TAG\"|" k8s/kustomization.yaml
+          git commit -am "deploy: price-api ${TAG::7}"
+          git push origin HEAD:main
