@@ -58,7 +58,11 @@ jobs:
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
       - name: Build (tagged with the commit SHA, never "latest")
-        run: docker build --build-arg GIT_SHA="$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" .
+        run: |
+          # The source label links the package to this repo, so the workflow's token may write to it.
+          docker build --build-arg GIT_SHA="$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -t "$IMAGE:$GITHUB_SHA" .
 
       - name: Scan (fail on HIGH or CRITICAL issues that have a fix)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
