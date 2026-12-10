@@ -7,5 +7,5 @@ resources:
   - service.yaml
 images:
   - name: price-api
-    newName: ghcr.io/your-github-user/price-api
-    newTag: "not-built-yet"
+    newName: ghcr.io/mockinterviewspro/devops-project-price-api
+    newTag: "90ce9848465c8ee2f2533127a7c1485c44ef6d8c"
